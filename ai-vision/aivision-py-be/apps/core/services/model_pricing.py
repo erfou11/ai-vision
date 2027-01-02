@@ -451,6 +451,11 @@ def _create_locked_rule(*, space, user, data, get_snapshot, defer_insert=False):
         raise PricingValidationError(
             'effectiveFrom must be an explicit ISO timestamp with timezone'
         )
+    # Check the database conversion before batching, but keep the original offset for the response.
+    try:
+        effective.astimezone(UTC)
+    except OverflowError:
+        raise PricingValidationError('effectiveFrom is out of range in UTC') from None
     if not defer_insert and ModelPricingRule.objects.filter(space=space, provider=provider, model=model, kind=kind,
             effective_from=effective, gmt_deleted__isnull=True).exists():
         raise PricingRuleConflict(

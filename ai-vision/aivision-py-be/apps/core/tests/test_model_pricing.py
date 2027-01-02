@@ -195,6 +195,29 @@ class PricingApiTests(TestCase):
                     stored = ModelPricingRule.objects.filter(space=self.space).values_list('model', flat=True)
                     self.assertEqual(list(stored), ['existing'])
 
+    def test_import_reports_first_error_when_effective_from_overflows(self):
+        from itertools import product
+        from apps.core.models import ModelPricingRule
+
+        self.assertEqual(self.client.post(self.base + '/rules', self.body, format='json').status_code, 200)
+        batch = [{**self.body, 'model': f'route-{i}'} for i in range(pricing.RULE_IMPORT_BATCH_SIZE)]
+        timestamps = ('9999-12-31T23:59:59-08:00', '0001-01-01T00:00:00+08:00')
+        for preview, prefix, timestamp in product((True, False), ([], batch), timestamps):
+            invalid = {**self.body, 'model': 'overflow', 'effectiveFrom': timestamp}
+            index = len(prefix) + 1
+            for rows, error in (
+                ([self.body, invalid], 'Deactivate the existing rule'),
+                ([invalid], 'effectiveFrom'),
+            ):
+                with self.subTest(preview=preview, row=index, timestamp=timestamp, error=error):
+                    response = self.client.post(self.base + '/rules/import', {
+                        'format': 'json', 'document': json.dumps({'rules': prefix + rows}), 'preview': preview,
+                    }, format='json')
+                    self.assertEqual(response.status_code, 400, response.data)
+                    self.assertIn(f'Rule {index}: {error}', response.data['message'])
+                    stored = ModelPricingRule.objects.filter(space=self.space).values_list('model', flat=True)
+                    self.assertEqual(list(stored), [self.body['model']])
+
     def test_supplier_conversion_is_bound_to_its_currency_even_with_overrides(self):
         def preview(defaults, **fields):
             rule = {key: value for key, value in self.body.items() if key != 'rates'}
